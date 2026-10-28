@@ -619,7 +619,7 @@ void *hl_agent_run(const hl_agentdef *def, void *input) {
         }
         ret = ctx.result;
     } else {
-        ret = strdup(S(text));
+        ret = (void *)hl_gc_strdup(S(text));
     }
     free(text);
     free(msg);

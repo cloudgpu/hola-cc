@@ -6,3 +6,5 @@ dist/
 
 .hola/knowledge/
 .hola-adk/
+.hola/
+lib/holacc/

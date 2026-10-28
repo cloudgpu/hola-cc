@@ -174,6 +174,7 @@ void hl_agent_cli(void);   /* main of a program without func main: run an agent 
 cJSON *hl_value_to_cjson(const hl_type *t, const void *slot);
 int hl_value_from_cjson(const hl_type *t, const cJSON *j, void *slot, const char *path, char **err);
 cJSON *hl_type_schema(const hl_type *t, const char *desc);
+const char *hl_gc_strdup(const char *s);
 #endif
 
 #endif

@@ -4,20 +4,22 @@
  * Copyright (C) 2026 Siraj Razick <siraj@cloudgpu.io>
  * GPL-3.0-or-later.
  *
- * Memory is never freed: programs are short-lived agent scripts and the
- * runtime has no collector yet. Strings are immutable and NULL means "".
+ * Strings are immutable and NULL means "".
  */
 #define _GNU_SOURCE
 #define HL_RT_INTERNAL
 #include "hl_rt.h"
 #include "chacha20.h"
+#include "gc.h"
 
 #include <ctype.h>
 #include <errno.h>
 #include <math.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -37,19 +39,27 @@ static int64_t g_exit_code;
 /* ---- core ---------------------------------------------------------- */
 
 void *hl_alloc(int64_t size) {
-    void *p = calloc(1, size > 0 ? (size_t)size : 1);
+    void *p = GC_MALLOC(size > 0 ? (size_t)size : 1);
+    if (!p) hl_panic("out of memory");
+    return p;
+}
+
+static void *hl_alloc_atomic(size_t n) {
+    void *p = GC_MALLOC_ATOMIC(n ? n : 1);
     if (!p) hl_panic("out of memory");
     return p;
 }
 
 static char *dup_n(const char *s, size_t n) {
-    char *d = hl_alloc((int64_t)n + 1);
+    char *d = hl_alloc_atomic(n + 1);
     memcpy(d, s, n);
     d[n] = '\0';
     return d;
 }
 
 static char *dup_s(const char *s) { return dup_n(S(s), strlen(S(s))); }
+
+const char *hl_gc_strdup(const char *s) { return dup_s(s); }
 
 void hl_panic(const char *msg) {
     fflush(stdout);
@@ -69,11 +79,13 @@ void hl_check_nil(const void *p, const char *file, int64_t line) {
 
 int64_t hl_div(int64_t a, int64_t b, const char *file, int64_t line) {
     if (b == 0) hl_panic_at("integer division by zero", file, line);
+    if (b == -1) return (int64_t)(0u - (uint64_t)a);
     return a / b;
 }
 
 int64_t hl_mod(int64_t a, int64_t b, const char *file, int64_t line) {
     if (b == 0) hl_panic_at("integer division by zero", file, line);
+    if (b == -1) return 0;
     return a % b;
 }
 
@@ -81,9 +93,10 @@ int64_t hl_mod(int64_t a, int64_t b, const char *file, int64_t line) {
 
 const char *hl_str_concat(const char *a, const char *b) {
     size_t la = strlen(S(a)), lb = strlen(S(b));
-    char *d = hl_alloc((int64_t)(la + lb + 1));
+    char *d = hl_alloc_atomic(la + lb + 1);
     memcpy(d, S(a), la);
     memcpy(d + la, S(b), lb);
+    d[la + lb] = '\0';
     return d;
 }
 
@@ -183,7 +196,7 @@ const char *hl_replace(const char *s, const char *old, const char *rep) {
     if (!lo) return src;
     size_t count = 0;
     for (const char *p = src; (p = strstr(p, o)); p += lo) count++;
-    char *d = hl_alloc((int64_t)(strlen(src) + count * lr - count * lo + 1));
+    char *d = hl_alloc_atomic(strlen(src) + count * lr - count * lo + 1);
     char *w = d;
     for (const char *p = src;;) {
         const char *f = strstr(p, o);
@@ -224,7 +237,7 @@ const char *hl_join(const hl_arr *a, const char *sep) {
         const char *e = *(const char **)(a->data + i * 8);
         total += strlen(S(e)) + ls;
     }
-    char *d = hl_alloc((int64_t)total), *w = d;
+    char *d = hl_alloc_atomic(total), *w = d;
     for (int64_t i = 0; i < n; i++) {
         const char *e = S(*(const char **)(a->data + i * 8));
         if (i) { memcpy(w, S(sep), ls); w += ls; }
@@ -246,8 +259,10 @@ hl_arr *hl_arr_new(int64_t esize) {
 hl_arr *hl_arr_grow(hl_arr *a, int64_t esize) {
     if (!a) a = hl_arr_new(esize);
     if (a->len == a->cap) {
+        if (a->cap > INT64_MAX / 2) hl_panic("array too large");
         int64_t cap = a->cap ? a->cap * 2 : 4;
-        char *d = realloc(a->data, (size_t)(cap * a->esize));
+        if (a->esize > 0 && cap > INT64_MAX / a->esize) hl_panic("array too large");
+        char *d = GC_REALLOC(a->data, (size_t)(cap * a->esize));
         if (!d) hl_panic("out of memory");
         memset(d + a->cap * a->esize, 0, (size_t)((cap - a->cap) * a->esize));
         a->data = d;
@@ -402,7 +417,11 @@ const char *hl_to_json(const hl_type *t, const void *slot) {
     cJSON *j = hl_value_to_cjson(t, slot);
     char *s = cJSON_PrintUnformatted(j);
     cJSON_Delete(j);
-    return s ? s : "null";
+    if (!s) return "null";
+    char *d = hl_alloc_atomic(strlen(s) + 1);
+    strcpy(d, s);
+    free(s);
+    return d;
 }
 
 const char *hl_value_text(const hl_type *t, const void *slot) {
@@ -427,21 +446,25 @@ const char *hl_sh(const char *cmd) {
     FILE *p = popen(S(cmd), "r");
     if (!p) { g_exit_code = -1; return ""; }
     size_t cap = 4096, len = 0;
-    char *buf = hl_alloc((int64_t)cap);
+    char *buf = malloc(cap);
+    if (!buf) hl_panic("out of memory");
     size_t n;
     while ((n = fread(buf + len, 1, cap - len - 1, p)) > 0) {
         len += n;
         if (len + 1 >= cap) {
             cap *= 2;
             char *nb = realloc(buf, cap);
-            if (!nb) hl_panic("out of memory");
+            if (!nb) { free(buf); hl_panic("out of memory"); }
             buf = nb;
         }
     }
     buf[len] = '\0';
     int st = pclose(p);
     g_exit_code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
-    return buf;
+    char *d = hl_alloc_atomic(len + 1);
+    memcpy(d, buf, len + 1);
+    free(buf);
+    return d;
 }
 
 int64_t hl_exit_code(void) { return g_exit_code; }
@@ -449,13 +472,22 @@ int64_t hl_exit_code(void) { return g_exit_code; }
 const char *hl_read_file(const char *path) {
     FILE *f = fopen(S(path), "rb");
     if (!f) { g_exit_code = errno ? errno : 1; return ""; }
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    char *d = hl_alloc(n > 0 ? n + 1 : 1);
-    size_t got = n > 0 ? fread(d, 1, (size_t)n, f) : 0;
-    d[got] = '\0';
+    size_t cap = 4096, len = 0, n;
+    char *buf = malloc(cap);
+    if (!buf) hl_panic("out of memory");
+    while ((n = fread(buf + len, 1, cap - len, f)) > 0) {
+        len += n;
+        if (len == cap) {
+            char *nb = realloc(buf, cap *= 2);
+            if (!nb) { free(buf); hl_panic("out of memory"); }
+            buf = nb;
+        }
+    }
     fclose(f);
+    char *d = hl_alloc_atomic(len + 1);
+    memcpy(d, buf, len);
+    d[len] = '\0';
+    free(buf);
     g_exit_code = 0;
     return d;
 }
@@ -517,7 +549,40 @@ static void decrypt_strings(void) {
     memset(key, 0, sizeof(key));
 }
 
+static uintptr_t g_stack_top, g_stack_limit;
+
+static void on_segv(int sig, siginfo_t *si, void *ctx) {
+    (void)ctx;
+    uintptr_t a = (uintptr_t)si->si_addr;
+    if (g_stack_limit && a < g_stack_top && g_stack_top - a <= g_stack_limit + (1u << 20)) {
+        static const char msg[] = "panic: stack overflow (recursion too deep)\n";
+        ssize_t w = write(2, msg, sizeof(msg) - 1);
+        (void)w;
+        _exit(2);
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void install_stack_guard(void *top) {
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_STACK, &rl) != 0 || rl.rlim_cur == RLIM_INFINITY) return;
+    static char alt[64 * 1024];
+    stack_t ss = {.ss_sp = alt, .ss_size = sizeof(alt), .ss_flags = 0};
+    if (sigaltstack(&ss, NULL) != 0) return;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = on_segv;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    if (sigaction(SIGSEGV, &sa, NULL) != 0) return;
+    g_stack_top = (uintptr_t)top;
+    g_stack_limit = (uintptr_t)rl.rlim_cur;
+}
+
 int main(int argc, char **argv) {
+    GC_INIT();
+    install_stack_guard(&argc);
     decrypt_strings();
     g_argc = argc;
     g_argv = argv;

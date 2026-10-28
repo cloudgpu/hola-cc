@@ -1085,6 +1085,8 @@ static char *gen_addr(fnctx *f, node *n, type **out) {
     return new_slot(f, &ty_int, "bad");
 }
 
+static val binop(fnctx *f, int op, val a, val b, node *n);
+
 static val gen_binary(fnctx *f, node *n) {
     int op = (int)n->ival;
     if (op == OP_AND || op == OP_OR) {
@@ -1102,9 +1104,12 @@ static val gen_binary(fnctx *f, node *n) {
         emit(f, "%s = phi i1 [ %s, %%%s ], [ %s, %%%s ]", r, op == OP_AND ? "false" : "true", from, b.v, rhs_end);
         return mkval(&ty_bool, r);
     }
-
     val a = gen_expr(f, n->a);
     val b = gen_expr(f, n->b);
+    return binop(f, op, a, b, n);
+}
+
+static val binop(fnctx *f, int op, val a, val b, node *n) {
     if (a.t != b.t) {
         if (a.t->k == T_FLOAT && b.t->k == T_INT && b.is_const) b = coerce(f, b, &ty_float, n, "operand");
         else if (b.t->k == T_FLOAT && a.t->k == T_INT && a.is_const) a = coerce(f, a, &ty_float, n, "operand");
@@ -1286,7 +1291,7 @@ static val gen_builtin(fnctx *f, node *n) {
         char *r = tmp(f);
         if (to_int) {
             if (v.t->k == T_INT) return v;
-            if (v.t->k == T_FLOAT) emit(f, "%s = fptosi double %s to i64", r, v.v);
+            if (v.t->k == T_FLOAT) emit(f, "%s = call i64 @llvm.fptosi.sat.i64.f64(double %s)", r, v.v);
             else if (v.t->k == T_STRING) emit(f, "%s = call i64 @hl_str_to_int(ptr %s)", r, v.v);
             else if (v.t->k == T_BOOL) emit(f, "%s = zext i1 %s to i64", r, v.v);
             else { err(n, "cannot convert to int"); return bad(); }
@@ -1532,6 +1537,18 @@ static void gen_if(fnctx *f, node *n) {
     put_label(f, end);
 }
 
+#define MAX_LOOP_DEPTH ((int)(sizeof(((fnctx *)0)->brk) / sizeof(char *)))
+
+static int push_loop(fnctx *f, node *at, char *brk, char *cont) {
+    if (f->nloop >= MAX_LOOP_DEPTH) {
+        err(at, "loops nested more than %d deep", MAX_LOOP_DEPTH);
+        return 0;
+    }
+    f->brk[f->nloop] = brk;
+    f->cont[f->nloop++] = cont;
+    return 1;
+}
+
 static void gen_for(fnctx *f, node *n) {
     push_scope(f);
     if (n->a) gen_stmt(f, n->a);
@@ -1545,8 +1562,7 @@ static void gen_for(fnctx *f, node *n) {
         br(f, body);
     }
     put_label(f, body);
-    f->brk[f->nloop] = end;
-    f->cont[f->nloop++] = post;
+    if (!push_loop(f, n, end, post)) { pop_scope(f); return; }
     gen_block(f, n->d);
     f->nloop--;
     label(f, post);
@@ -1589,8 +1605,7 @@ static void gen_range(fnctx *f, node *n) {
         }
         emit(f, "store %s %s, ptr %s", lt(et), v.v, vslot);
     }
-    f->brk[f->nloop] = end;
-    f->cont[f->nloop++] = post;
+    if (!push_loop(f, n, end, post)) { pop_scope(f); return; }
     gen_block(f, n->d);
     f->nloop--;
     label(f, post);
@@ -1641,12 +1656,28 @@ static void gen_stmt(fnctx *f, node *n) {
             store_to(f, n->a, v, n);
             break;
         }
-        node bin = *n;
-        bin.kind = N_BINARY;
-        bin.a = n->a;
-        bin.b = n->b;
-        val v = gen_binary(f, &bin);
-        store_to(f, n->a, v, n);
+        if (n->a->kind == N_INDEX) {
+            val base = gen_expr(f, n->a->a);
+            if (base.t->k != T_ARRAY) {
+                err(n->a, base.t->k == T_STRING ? "strings cannot be changed in place" : "only arrays can be indexed");
+                break;
+            }
+            val idx = gen_expr_want(f, n->a->b, &ty_int, "index");
+            type *et = base.t->elem;
+            val cur = load(f, et, elem_addr(f, base, idx.v, n->a));
+            val rhs = gen_expr(f, n->b);
+            val v = binop(f, (int)n->ival, cur, rhs, n);
+            v = coerce(f, v, et, n, "assignment");
+            emit(f, "store %s %s, ptr %s", lt(et), v.v, elem_addr(f, base, idx.v, n->a));
+            break;
+        }
+        type *t;
+        char *addr = gen_addr(f, n->a, &t);
+        val cur = load(f, t, addr);
+        val rhs = gen_expr(f, n->b);
+        val v = binop(f, (int)n->ival, cur, rhs, n);
+        v = coerce(f, v, t, n, "assignment");
+        emit(f, "store %s %s, ptr %s", lt(t), v.v, addr);
         break;
     }
     case N_INCDEC: {
@@ -1997,6 +2028,7 @@ static const char *k_runtime_decls =
     "declare void @hl_exit(i64)\n"
     "declare void @hl_sleep_ms(i64)\n"
     "declare i64 @hl_now_ms()\n"
+    "declare i64 @llvm.fptosi.sat.i64.f64(double)\n"
     "declare ptr @hl_agent_run(ptr, ptr)\n"
     "declare void @hl_agent_cli()\n";
 

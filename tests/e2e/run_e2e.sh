@@ -144,5 +144,20 @@ for k in bad:
 sys.exit(1 if bad else 0)
 PY
 
+# ---- 5. a tool that allocates heavily, called several times in one run ----
+: > "$work/log5.jsonl"
+start_server "$here/alloc.script.json" "$work/log5.jsonl"
+build "$here/alloc.hl" "$work/alloc"
+out="$(run_clean "$work/alloc")"
+[ "$out" = "total: 300488890" ] || { echo "FAIL alloc: got '$out'"; fail=1; }
+python3 - "$work/log5.jsonl" <<'PY' || fail=1
+import json, sys
+reqs = [json.loads(l) for l in open(sys.argv[1])]
+results = [m.get("content") for r in reqs for m in r["messages"] if m.get("role") == "tool"]
+if results.count("100488890") < 1 or len(reqs) < 4:
+    print("FAIL alloc: churn results", results[-4:])
+    sys.exit(1)
+PY
+
 [ "$fail" = 0 ] && echo "e2e: ok"
 exit "$fail"
