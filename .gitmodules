@@ -1,0 +1,6 @@
+[submodule "third_party/bdwgc"]
+	path = third_party/bdwgc
+	url = https://github.com/ivmai/bdwgc.git
+[submodule "hola-cc-runtime"]
+	path = hola-cc-runtime
+	url = https://github.com/cloudgpu/hola-cc-runtime.git
