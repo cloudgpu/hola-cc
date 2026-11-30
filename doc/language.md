@@ -665,7 +665,9 @@ Both operands must have the same type, except that an integer constant may be
 combined with a `float` (10.5).
 
 - `int`: `+ - * / %`. Integer division truncates toward zero. Division or
-  remainder by zero is a run-time error.
+  remainder by zero is a run-time error. The one quotient that does not fit,
+  the smallest `int` divided by `-1`, wraps to the smallest `int`, and the
+  remainder is `0`.
 - `float`: `+ - * / %`, following IEEE 754 (`%` is the floating-point remainder).
 - `string`: `+` concatenates.
 
@@ -786,7 +788,7 @@ stops the program with a run-time error.
 | `len(x)` | `int` | Length of a string (bytes) or array. |
 | `append(a, v, ...)` | `[]T` | Adds values to the end of `a` and returns the array. Write `a = append(a, v)`. |
 | `str(v)` | `string` | Text form of a value; arrays and structs as JSON. |
-| `int(v)` | `int` | From `float` (truncated), `string` (decimal; 0 if invalid), `bool`. |
+| `int(v)` | `int` | From `float` (truncated toward zero; NaN gives 0, and values outside the `int` range give the largest or smallest `int`), `string` (decimal; 0 if invalid), `bool`. |
 | `float(v)` | `float` | From `int` or `string` (0 if invalid). |
 | `json(v)` | `string` | Any value as JSON. |
 | `split(s, sep)` | `[]string` | Pieces of `s` between occurrences of `sep`; with an empty `sep`, single bytes. |
@@ -824,7 +826,11 @@ actions requested by a model.
 A run-time error prints `<file>:<line>: panic: <message>` on standard error and
 ends the program with status 2. Run-time errors are: an array or string index out
 of range, integer division by zero, a field access through a nil struct, a
-function that ends without returning its result, and `panic`.
+function that ends without returning its result, and `panic`. Three errors are
+detected inside the runtime, where no source position is known, and print
+`panic: <message>` without the file and line: running out of memory, growing an
+array beyond the addressable size, and recursion that exhausts the stack
+(`panic: stack overflow (recursion too deep)`). All of them end with status 2.
 
 | Status | Meaning |
 |--------|---------|
@@ -833,8 +839,10 @@ function that ends without returning its result, and `panic`.
 | 3 | an agent failed (8.3, 8.4), or its model configuration is missing |
 | other | the value passed to `exit` |
 
-Memory is not reclaimed while a program runs. It is released when the program
-exits.
+Memory that a program can no longer reach is reclaimed while it runs, by a
+conservative garbage collector (the Boehm-Demers-Weiser collector, linked into
+every program). There is no reference counting and no manual release; values
+that refer to each other in cycles are reclaimed as well.
 
 ---
 
@@ -967,7 +975,9 @@ the agent loop is Hola's.
 - Target: x86_64 GNU/Linux only.
 - There are no maps, methods, interfaces, closures, multiple return values,
   concurrency or error values.
-- Memory is not reclaimed while a program runs.
+- The garbage collector is conservative: a word on the stack or in an object
+  that happens to look like a pointer keeps that object alive.
+- Loops may be nested at most 128 deep in one function.
 - Running an agent cannot fail recoverably; a failed run ends the program.
 - Tool output is limited to 64 KiB per call.
 - Agents of one program run one at a time, except that an agent may run another

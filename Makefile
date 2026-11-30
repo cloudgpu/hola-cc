@@ -1,12 +1,3 @@
-# hola-cc — the Hola agent language: holacc compiler and its runtime.
-# Linux (x86_64) only for now. Needs flex, bison and clang (LLVM).
-#
-# The compiler and the core runtime stand alone. The agent runtime builds
-# against the Hola ADK (HOLA_ADK_DIR): Hola's public headers and prebuilt
-# libhola.a / libhola_tools.a, made by scripts/build-adk.sh in the Hola repo.
-# Without it, `make` builds the compiler and core runtime only, and programs
-# that declare agents cannot link.
-
 CC       ?= cc
 CLANG    ?= clang
 CFLAGS   ?= -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
@@ -23,11 +14,15 @@ COMPILER_OBJS := $(BUILD)/main.o $(BUILD)/gen.o $(BUILD)/ast.o $(BUILD)/strbuf.o
                  $(BUILD)/parser.o $(BUILD)/lexer.o $(BUILD)/cJSON.o
 HAVE_ADK      := $(if $(HOLA_ADK_DIR),$(wildcard $(HOLA_ADK_DIR)/lib/libhola.a))
 
-RT_CFLAGS := -O2 -g -fPIC -Wall -Wextra -Wno-unused-parameter -Iruntime -Ithird_party/cjson
+GC_CFLAGS := -O2 -fPIC -Ithird_party/bdwgc/include -DALL_INTERIOR_POINTERS -DENABLE_DISCLAIM -DGC_ATOMIC_UNCOLLECTABLE -DGC_GCJ_SUPPORT -DJAVA_FINALIZATION -DNO_EXECUTE_PERMISSION -DUSE_MMAP -DUSE_MUNMAP
+GC_SRCS := alloc reclaim allchblk misc mach_dep os_dep mark mark_rts headers blacklst finalize new_hblk dbg_mlc malloc typd_mlc ptr_chck gcj_mlc dyn_load backgraph checksums obj_map specific fnlz_mlc mallocx gc_dlopen thread_local_alloc
+GC_OBJS := $(addprefix $(BUILD)/gc/,$(addsuffix .o,$(GC_SRCS)))
+
+RT_CFLAGS := -O2 -g -fPIC -Wall -Wextra -Wno-unused-parameter -Iruntime -Ithird_party/cjson -Ithird_party/bdwgc/include
 
 .PHONY: all clean test test-lang test-e2e dist install uninstall
 
-ALL := $(BUILD)/holacc $(BUILD)/libholart.a $(BUILD)/libcjson.a
+ALL := $(BUILD)/holacc $(BUILD)/libholart.a $(BUILD)/libcjson.a $(BUILD)/libgc.a
 ifneq ($(HAVE_ADK),)
 ALL += $(BUILD)/libholart_agent.a
 endif
@@ -75,8 +70,15 @@ $(BUILD)/rt_core.o: runtime/rt_core.c runtime/hl_rt.h runtime/chacha20.h | $(BUI
 $(BUILD)/libholart.a: $(BUILD)/rt_core.o
 	ar rcs $@ $^
 
-# cJSON is also inside libhola.a; programs with agents take it from there
-# (the linker only pulls this copy when nothing else defines it).
+$(BUILD)/gc:
+	mkdir -p $(BUILD)/gc
+
+$(BUILD)/gc/%.o: third_party/bdwgc/%.c | $(BUILD)/gc
+	$(CC) $(GC_CFLAGS) -c $< -o $@
+
+$(BUILD)/libgc.a: $(GC_OBJS)
+	ar rcs $@ $^
+
 $(BUILD)/cJSON.o: third_party/cjson/cJSON.c | $(BUILD)
 	$(CC) -O2 -fPIC -c $< -o $@
 
@@ -119,7 +121,7 @@ install: all
 	@test -n "$(HAVE_ADK)" || { echo "install needs the Hola ADK: make install HOLA_ADK_DIR=..."; exit 1; }
 	mkdir -p $(PREFIX)/bin $(PREFIX)/lib/holacc $(PREFIX)/lib/hola-adk $(PREFIX)/share/hola-agent-toolchain
 	install -m 755 $(BUILD)/holacc $(PREFIX)/bin/holacc
-	install -m 644 $(BUILD)/libholart.a $(BUILD)/libholart_agent.a $(BUILD)/libcjson.a $(PREFIX)/lib/holacc/
+	install -m 644 $(BUILD)/libholart.a $(BUILD)/libholart_agent.a $(BUILD)/libcjson.a $(BUILD)/libgc.a $(PREFIX)/lib/holacc/
 	cp -R $(HOLA_ADK_DIR)/. $(PREFIX)/lib/hola-adk/
 	cp -R README.md LICENSE examples $(PREFIX)/share/hola-agent-toolchain/
 

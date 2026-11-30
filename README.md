@@ -49,7 +49,7 @@ $ ./btc_monitor checks=3 interval_seconds=60 alert_percent=0.5
 {"alerts":0,"summary":"..."}
 ```
 
-The complete example is `examples/btc_monitor.hl`.
+The complete example is `examples/btc_monitor/btc_monitor.hl`. Run `make` in its directory to build it; set `HOLACC` to use a compiler outside your PATH.
 
 ## Requirements
 
@@ -199,7 +199,8 @@ does not use any other part of Hola.
 
 A compiled program is one executable, linked dynamically only against the C
 library, libcurl and libsqlite3. It reads no definition, plugin, skill or profile
-files when it runs.
+files when it runs. Memory is reclaimed by a garbage collector (the Boehm GC,
+vendored in `third_party/bdwgc` and linked statically).
 
 The program's strings, including prompts and skill texts, are stored encrypted
 and decrypted when the program starts. The executable is stripped. This prevents
@@ -211,12 +212,12 @@ never compiled in.
 
 - x86_64 GNU/Linux only.
 - No maps, methods, interfaces, closures, multiple return values or concurrency.
-- Memory is not reclaimed while a program runs.
 - A failed agent run ends the program (exit status 3).
 - Compiling programs requires `clang` on the build machine.
 
 ## License
 
 GPL-3.0-or-later. See `LICENSE`. cJSON is distributed under the MIT license (see
-`third_party/cjson`). A compiled agent program contains the Hola ADK and is
+`third_party/cjson`). The Boehm GC is distributed under its own permissive
+license (see `third_party/bdwgc/README.md`). A compiled agent program contains the Hola ADK and is
 covered by its license.

@@ -17,7 +17,7 @@ grep -q "$work/prefix/lib/hola-adk" "$work/doctor.txt" || { echo "FAIL dist: ADK
 out="$(clean "$holacc" run "$here/tests/lang/structs.hl")"
 [ "$out" = "$(cat "$here/tests/lang/structs.out")" ] || { echo "FAIL dist: structs.hl"; fail=1; }
 cp -R "$work/prefix/share/hola-agent-toolchain/examples" "$work/examples"
-(cd "$work" && HOME="$work" clean "$holacc" build examples/btc_monitor.hl -o btc) || { echo "FAIL dist: build agent example"; fail=1; }
+(cd "$work" && HOME="$work" clean "$holacc" build examples/btc_monitor/btc_monitor.hl -o btc) || { echo "FAIL dist: build agent example"; fail=1; }
 "$work/btc" --hola-agents | grep -q '"name":.*"BtcMonitor"' || { echo "FAIL dist: agent binary"; fail=1; }
 [ "$fail" = 0 ] && echo "dist: ok"
 exit "$fail"

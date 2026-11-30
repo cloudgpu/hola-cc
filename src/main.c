@@ -177,6 +177,7 @@ static int link_program(const char *ll, const char *out, const char *opt, int us
         argv[n++] = "-Wl,--no-whole-archive";
     }
     argv[n++] = xasprintf("%s/libcjson.a", rt);
+    argv[n++] = xasprintf("%s/libgc.a", rt);
     if (uses_agents) {
         argv[n++] = "-lcurl";
         argv[n++] = "-lsqlite3";
@@ -218,6 +219,8 @@ static int doctor(void) {
     printf("holacc %s\n", HOLACC_VERSION);
     p = xasprintf("%s/libholart.a", rt);
     printf("  runtime   %-50s %s\n", rt, access(p, R_OK) == 0 ? "ok" : (bad = 1, "MISSING"));
+    p = xasprintf("%s/libgc.a", rt);
+    printf("  collector %-50s %s\n", "libgc.a (bundled)", access(p, R_OK) == 0 ? "ok" : (bad = 1, "MISSING"));
     p = xasprintf("%s/lib/libhola.a", adk);
     int have_adk = *adk && access(p, R_OK) == 0;
     printf("  Hola ADK  %-50s %s\n", *adk ? adk : "(not set)", have_adk ? "ok" : "missing: programs with agents cannot link");
