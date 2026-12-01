@@ -1,0 +1,18 @@
+// Built with --shared: no main; the host calls these functions.
+tool save(name string, text string) = write "{{name}}.txt" "{{text}}"
+
+agent Worker {
+    persona "You do small file jobs."
+    tools [save]
+    input {
+        job string
+    }
+}
+
+func run_job(job string) string {
+    return Worker.ask(job)
+}
+
+func add(a int, b int) int {
+    return a + b
+}

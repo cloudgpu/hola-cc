@@ -1,0 +1,14 @@
+// x[i] op= y where y grows the same array: the store must go to the
+// array's current buffer, not the one that was there before y ran.
+func grow(a []int) int {
+    for i := 0; i < 100; i++ {
+        a = append(a, i)
+    }
+    return 1
+}
+
+func main() {
+    xs := []int{1}
+    xs[0] += grow(xs)
+    println(xs[0], len(xs))
+}

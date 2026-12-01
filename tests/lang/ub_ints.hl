@@ -1,0 +1,10 @@
+// Conversions and integer edge cases that would be undefined in C.
+func main() {
+    zero := 0.0
+    println(int(zero / zero))
+    println(int(1e300), int(-1e300))
+    m := -9223372036854775807 - 1
+    d := -1
+    println(m / d, m % d)
+    println(int(2.9), int(-2.9))
+}

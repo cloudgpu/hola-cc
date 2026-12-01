@@ -1,0 +1,27 @@
+// Memory is reclaimed: about 300 MB of short-lived strings, and the
+// resident size stays far below that.
+func rss_kb() int {
+    s := read_file("/proc/self/status")
+    i := index_of(s, "VmRSS:")
+    rest := substr(s, i+6, len(s))
+    return int(trim(substr(rest, 0, index_of(rest, "kB"))))
+}
+
+func main() {
+    base := ""
+    for i := 0; i < 1000; i++ {
+        base = base + "x"
+    }
+    total := 0
+    for i := 0; i < 300000; i++ {
+        t := base + str(i)
+        total += len(t)
+    }
+    println("total", total)
+    r := rss_kb()
+    if r > 0 && r < 100000 {
+        println("rss bounded")
+    } else {
+        println("rss not bounded or not measured:", r, "kB")
+    }
+}

@@ -1,0 +1,10 @@
+// Unbounded recursion is reported as a run-time error.
+func depth(n int) int {
+    a := []int{n}
+    b := depth(n + 1)
+    return b * 3 + a[0]
+}
+
+func main() {
+    println(depth(0))
+}

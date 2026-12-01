@@ -39,12 +39,14 @@
 
 static int g_verbose;
 static int g_allow_plugins;   /* --allow-plugins: export symbols so HOLA_PLUGIN_DIR plugins can load */
+static int g_shared;
 
 static void usage(void) {
     fprintf(stderr,
             "usage: holacc <command> file.hl [options]\n"
-            "  build file.hl [-o out] [-O0|-O1|-O2|-O3] [--emit-llvm] [--allow-plugins] [-v]\n"
-            "                       compile to a native executable (ELF, x86_64 Linux)\n"
+            "  build file.hl [-o out] [-O0|-O1|-O2|-O3] [--emit-llvm] [--allow-plugins] [--shared] [-v]\n"
+            "                       compile to a native executable (ELF, x86_64 Linux),\n"
+            "                       or with --shared to a library exporting hl_fn_* and hl_lib_*\n"
             "  run file.hl [-- args]  compile to a temporary file and run it\n"
             "  check file.hl        parse and type-check only\n"
             "  agents file.hl       print the resolved agents (after extends) as JSON\n"
@@ -159,6 +161,16 @@ static int link_program(const char *ll, const char *out, const char *opt, int us
     argv[n++] = (char *)ll;
     argv[n++] = "-o";
     argv[n++] = (char *)out;
+    char *vscript = NULL;
+    if (g_shared) {
+        vscript = xasprintf("%s.exports", out);
+        FILE *vf = fopen(vscript, "w");
+        if (!vf) { fprintf(stderr, "holacc: cannot write %s\n", vscript); return 1; }
+        fputs("{\n  global: hl_fn_*; hl_lib_*;\n  local: *;\n};\n", vf);
+        fclose(vf);
+        argv[n++] = "-shared";
+        argv[n++] = xasprintf("-Wl,--version-script=%s", vscript);
+    }
     if (uses_agents) {
         argv[n++] = xasprintf("%s/libholart_agent.a", rt);
         argv[n++] = "-Wl,-u,hl_agents_describe";
@@ -188,7 +200,9 @@ static int link_program(const char *ll, const char *out, const char *opt, int us
     argv[n++] = "-lm";
     if (!getenv("HOLACC_DEBUG")) argv[n++] = "-s";   /* no symbol or debug names in what ships */
     argv[n] = NULL;
-    return run_argv(argv);
+    int rc = run_argv(argv);
+    if (vscript) unlink(vscript);
+    return rc;
 }
 
 static int compile(const char *src, const char *out, const char *opt, int emit_llvm) {
@@ -286,6 +300,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--emit-llvm") == 0) emit_llvm = 1;
         else if (strcmp(argv[i], "-v") == 0) g_verbose = 1;
         else if (strcmp(argv[i], "--allow-plugins") == 0) g_allow_plugins = 1;
+        else if (strcmp(argv[i], "--shared") == 0) g_shared = g_gen_library = 1;
         else { fprintf(stderr, "holacc: unknown option %s\n", argv[i]); usage(); return 2; }
     }
 

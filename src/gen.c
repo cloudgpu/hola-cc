@@ -2042,6 +2042,8 @@ static void reset_tables(void) {
     init_key();
 }
 
+int g_gen_library;
+
 gen_result gen_program(nodelist *top, const char *ir_path) {
     gen_result res = {0, 0};
     reset_tables();
@@ -2050,7 +2052,8 @@ gen_result gen_program(nodelist *top, const char *ir_path) {
     fsig *mainf = find_func("main");
     int runnable = 0;
     for (int i = 0; i < g_nagents; i++) runnable += !g_agents[i]->is_abstract;
-    if (!mainf && runnable) {
+    if (!mainf && g_gen_library) {
+    } else if (!mainf && runnable) {
         /* No main: the program is its agent(s). The runtime turns the command
          * line into the agent's input and runs the loop; the model decides
          * what to do with the tools it has. */
