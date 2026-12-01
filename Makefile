@@ -67,10 +67,14 @@ $(BUILD)/holacc: $(COMPILER_OBJS)
 $(BUILD)/rt_core.o: runtime/rt_core.c runtime/hl_rt.h runtime/chacha20.h | $(BUILD)
 	$(CC) $(RT_CFLAGS) -c $< -o $@
 
-$(BUILD)/libholart.a: $(BUILD)/rt_core.o
+$(BUILD)/rt_main.o: runtime/rt_main.c runtime/hl_rt.h | $(BUILD)
+	$(CC) $(RT_CFLAGS) -c $< -o $@
+
+$(BUILD)/libholart.a: $(BUILD)/rt_core.o $(BUILD)/rt_main.o
 	ar rcs $@ $^
 
 $(BUILD)/gc:
+	@test -f third_party/bdwgc/alloc.c || { echo "third_party/bdwgc is missing: run git submodule update --init"; exit 1; }
 	mkdir -p $(BUILD)/gc
 
 $(BUILD)/gc/%.o: third_party/bdwgc/%.c | $(BUILD)/gc
@@ -85,7 +89,14 @@ $(BUILD)/cJSON.o: third_party/cjson/cJSON.c | $(BUILD)
 $(BUILD)/libcjson.a: $(BUILD)/cJSON.o
 	ar rcs $@ $^
 
-$(BUILD)/rt_agent.o: runtime/rt_agent.c runtime/hl_rt.h | $(BUILD)
+$(BUILD)/adk.stamp: FORCE | $(BUILD)
+	@echo '$(HOLA_ADK_DIR) $(shell stat -c %Y $(HOLA_ADK_DIR)/lib/libhola.a 2>/dev/null)' | cmp -s - $@ || \
+		echo '$(HOLA_ADK_DIR) $(shell stat -c %Y $(HOLA_ADK_DIR)/lib/libhola.a 2>/dev/null)' > $@
+
+.PHONY: FORCE
+FORCE:
+
+$(BUILD)/rt_agent.o: runtime/rt_agent.c runtime/hl_rt.h $(BUILD)/adk.stamp | $(BUILD)
 	$(CC) $(RT_CFLAGS) -I$(HOLA_ADK_DIR)/include -c $< -o $@
 
 $(BUILD)/libholart_agent.a: $(BUILD)/rt_agent.o
@@ -100,6 +111,7 @@ test-lang: all
 
 test-e2e: all
 	./tests/e2e/run_e2e.sh
+	./tests/e2e/run_library.sh
 
 # ---- the Hola Agent Toolchain -------------------------------------------
 #

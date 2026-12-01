@@ -1,0 +1,14 @@
+// x op= y evaluates its target once.
+func pick() int {
+    println("pick called")
+    return 0
+}
+
+func main() {
+    xs := []int{5}
+    xs[pick()] += 1
+    println(xs[0])
+    s := "a"
+    s += "b"
+    println(s)
+}

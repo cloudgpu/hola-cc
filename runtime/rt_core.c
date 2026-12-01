@@ -15,6 +15,8 @@
 #include <ctype.h>
 #include <errno.h>
 #include <math.h>
+#include <pthread.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,15 +64,15 @@ static char *dup_s(const char *s) { return dup_n(S(s), strlen(S(s))); }
 const char *hl_gc_strdup(const char *s) { return dup_s(s); }
 
 void hl_panic(const char *msg) {
-    fflush(stdout);
-    fprintf(stderr, "panic: %s\n", S(msg));
-    exit(2);
+    char m[1024];
+    snprintf(m, sizeof(m), "panic: %s", S(msg));
+    hl_rt_fatal(m, 2);
 }
 
 void hl_panic_at(const char *msg, const char *file, int64_t line) {
-    fflush(stdout);
-    fprintf(stderr, "%s:%lld: panic: %s\n", S(file), (long long)line, S(msg));
-    exit(2);
+    char m[1024];
+    snprintf(m, sizeof(m), "%s:%lld: panic: %s", S(file), (long long)line, S(msg));
+    hl_rt_fatal(m, 2);
 }
 
 void hl_check_nil(const void *p, const char *file, int64_t line) {
@@ -518,6 +520,11 @@ hl_arr *hl_args(void) {
 
 void hl_exit(int64_t code) {
     fflush(stdout);
+    if (hl_lib_try_active()) {
+        char m[64];
+        snprintf(m, sizeof(m), "exit(%lld)", (long long)code);
+        hl_rt_fatal(m, (int)code);
+    }
     exit((int)code);
 }
 
@@ -535,11 +542,8 @@ int64_t hl_now_ms(void) {
 
 /* ---- entry --------------------------------------------------------- */
 
-/* Defined by the agent runtime; absent in programs without agents. */
-void hl_agents_describe(void) __attribute__((weak));
-
 /* Decrypts the program's strings in place, once, before anything reads them. */
-static void decrypt_strings(void) {
+void hl_rt_decrypt_strings(void) {
     uint8_t key[32], nonce[12];
     for (int i = 0; i < 32; i++) key[i] = hl_strkey[i] ^ hl_strmask[i];
     for (int64_t i = 0; i < hl_nstrs; i++) {
@@ -549,49 +553,83 @@ static void decrypt_strings(void) {
     memset(key, 0, sizeof(key));
 }
 
-static uintptr_t g_stack_top, g_stack_limit;
-
-static void on_segv(int sig, siginfo_t *si, void *ctx) {
-    (void)ctx;
-    uintptr_t a = (uintptr_t)si->si_addr;
-    if (g_stack_limit && a < g_stack_top && g_stack_top - a <= g_stack_limit + (1u << 20)) {
-        static const char msg[] = "panic: stack overflow (recursion too deep)\n";
-        ssize_t w = write(2, msg, sizeof(msg) - 1);
-        (void)w;
-        _exit(2);
-    }
-    signal(sig, SIG_DFL);
-    raise(sig);
-}
-
-static void install_stack_guard(void *top) {
-    struct rlimit rl;
-    if (getrlimit(RLIMIT_STACK, &rl) != 0 || rl.rlim_cur == RLIM_INFINITY) return;
-    static char alt[64 * 1024];
-    stack_t ss = {.ss_sp = alt, .ss_size = sizeof(alt), .ss_flags = 0};
-    if (sigaltstack(&ss, NULL) != 0) return;
-    struct sigaction sa;
-    memset(&sa, 0, sizeof(sa));
-    sa.sa_sigaction = on_segv;
-    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
-    sigemptyset(&sa.sa_mask);
-    if (sigaction(SIGSEGV, &sa, NULL) != 0) return;
-    g_stack_top = (uintptr_t)top;
-    g_stack_limit = (uintptr_t)rl.rlim_cur;
-}
-
-int main(int argc, char **argv) {
-    GC_INIT();
-    install_stack_guard(&argc);
-    decrypt_strings();
+void hl_rt_set_args(int argc, char **argv) {
     g_argc = argc;
     g_argv = argv;
-    if (argc > 1 && strcmp(argv[1], "--hola-agents") == 0) {
-        if (hl_agents_describe) hl_agents_describe();
-        else puts("[]");
-        return 0;
+}
+
+/* ---- library mode -------------------------------------------------- */
+
+static jmp_buf *g_lib_jb;
+static char g_lib_err[2048];
+static FILE *g_lib_log;
+static char *g_lib_root;
+
+void hl_lib_init(void) {
+    static int done;
+    if (done) return;
+    done = 1;
+    pthread_attr_t attr;
+    if (pthread_getattr_np(pthread_self(), &attr) == 0) {
+        void *addr = NULL;
+        size_t size = 0;
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+        if (pthread_attr_getstack(&attr, &addr, &size) == 0 && addr) GC_stackbottom = (char *)addr + size;
+#pragma GCC diagnostic pop
+        pthread_attr_destroy(&attr);
     }
-    hl_fn_main();
+    GC_INIT();
+    hl_rt_decrypt_strings();
+}
+
+void hl_rt_fatal(const char *msg, int code) {
     fflush(stdout);
+    if (g_lib_jb) {
+        snprintf(g_lib_err, sizeof(g_lib_err), "%s", S(msg));
+        jmp_buf *jb = g_lib_jb;
+        g_lib_jb = NULL;
+        longjmp(*jb, 1);
+    }
+    fprintf(stderr, "%s\n", S(msg));
+    exit(code);
+}
+
+int hl_lib_try(void (*fn)(void *), void *userdata) {
+    jmp_buf jb;
+    jmp_buf *outer = g_lib_jb;
+    g_lib_err[0] = '\0';
+    if (setjmp(jb) != 0) {
+        g_lib_jb = outer;
+        return -1;
+    }
+    g_lib_jb = &jb;
+    fn(userdata);
+    g_lib_jb = outer;
     return 0;
 }
+
+const char *hl_lib_last_error(void) { return g_lib_err; }
+
+int hl_lib_try_active(void) { return g_lib_jb != NULL; }
+
+void hl_lib_set_log_fd(int fd) {
+    if (g_lib_log) fclose(g_lib_log);
+    g_lib_log = NULL;
+    if (fd < 0) return;
+    int copy = dup(fd);
+    if (copy < 0) return;
+    g_lib_log = fdopen(copy, "w");
+    if (g_lib_log) setvbuf(g_lib_log, NULL, _IOLBF, 0);
+}
+
+FILE *hl_rt_log(void) { return g_lib_log ? g_lib_log : stderr; }
+
+int hl_rt_log_redirected(void) { return g_lib_log != NULL; }
+
+void hl_lib_set_root(const char *path) {
+    free(g_lib_root);
+    g_lib_root = path && *path ? strdup(path) : NULL;
+}
+
+const char *hl_rt_root(void) { return g_lib_root; }

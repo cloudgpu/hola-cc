@@ -1,0 +1,7 @@
+[
+  {"tool": "churn", "args": {"n": 100000}},
+  {"tool": "churn", "args": {"n": 100000}},
+  {"tool": "churn", "args": {"n": 100000}},
+  {"tool": "submit_result", "args": {"total": 300488890}},
+  {"text": "done"}
+]

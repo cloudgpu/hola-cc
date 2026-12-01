@@ -79,6 +79,10 @@ pacman -S clang curl sqlite
 
 ## Building
 
+The Boehm GC is a git submodule (`third_party/bdwgc`, tag `v8.2.12`). Clone with
+`git clone --recurse-submodules`, or run `git submodule update --init` in an
+existing clone.
+
 ```
 make HOLA_ADK_DIR=/path/to/hola-adk
 ```
@@ -200,7 +204,7 @@ does not use any other part of Hola.
 A compiled program is one executable, linked dynamically only against the C
 library, libcurl and libsqlite3. It reads no definition, plugin, skill or profile
 files when it runs. Memory is reclaimed by a garbage collector (the Boehm GC,
-vendored in `third_party/bdwgc` and linked statically).
+a git submodule in `third_party/bdwgc`, linked statically).
 
 The program's strings, including prompts and skill texts, are stored encrypted
 and decrypted when the program starts. The executable is stripped. This prevents

@@ -14,6 +14,8 @@ typedef struct {
 } gen_result;
 
 /* Checks the program and writes LLVM IR to `ir_path` (NULL: check only). */
+extern int g_gen_library;
+
 gen_result gen_program(nodelist *top, const char *ir_path);
 
 /* Prints the resolved agents as JSON manifests (holacc agents). */

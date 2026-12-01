@@ -1,0 +1,4 @@
+[
+  {"tool": "save", "args": {"name": "note", "text": "from the library"}},
+  {"text": "saved the note"}
+]

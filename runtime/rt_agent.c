@@ -61,15 +61,31 @@ static hola_tool_registry_t g_catalog;
 static int g_catalog_ready;
 
 static int verbose(void) {
+    if (hl_rt_log_redirected()) return 1;
     const char *v = getenv("HOLACC_VERBOSE");
     return v && *v && strcmp(v, "0") != 0;
 }
 
 static void fail(const hl_agentdef *def, const char *what) __attribute__((noreturn));
 static void fail(const hl_agentdef *def, const char *what) {
-    fflush(stdout);
-    fprintf(stderr, "agent %s: %s\n", def ? def->name : "?", S(what));
-    exit(3);
+    char m[1536];
+    snprintf(m, sizeof(m), "agent %s: %s", def ? def->name : "?", S(what));
+    hl_rt_fatal(m, 3);
+}
+
+static hola_agent_t *g_running;
+
+void hl_lib_cancel(void) {
+    pthread_mutex_lock(&g_lock);
+    if (g_running) hola_agent_interrupt(g_running);
+    pthread_mutex_unlock(&g_lock);
+}
+
+static char *rooted(const char *path) {
+    const char *root = hl_rt_root();
+    char *out = NULL;
+    if (root && asprintf(&out, "%s/%s", root, path) >= 0) return out;
+    return strdup(path);
 }
 
 /* ---- the plugin tool catalog --------------------------------------- */
@@ -148,6 +164,15 @@ static void put_escaped(FILE *m, const char *v, esc_mode mode) {
     }
 }
 
+static char *shell_quote(const char *v) {
+    char *buf = NULL;
+    size_t len = 0;
+    FILE *m = open_memstream(&buf, &len);
+    put_escaped(m, v, ESC_SHELL);
+    fclose(m);
+    return buf;
+}
+
 /* Fills {{param}} from the decoded parameters. */
 static char *render(const char *templ, const hl_type *pt, const void *params, esc_mode mode) {
     char *out = NULL;
@@ -223,7 +248,16 @@ static hola_tool_result_t *run_binding(const hl_tooldef *t, void *params) {
         char *cmd;
         if (b[0] == 's') {
             char *body = render(t->templ, t->params, params, ESC_SHELL);
-            if (asprintf(&cmd, "( %s ) 2>&1", body) < 0) cmd = NULL;
+            const char *root = hl_rt_root();
+            int rc;
+            if (root) {
+                char *q = shell_quote(root);
+                rc = asprintf(&cmd, "cd %s && ( %s ) 2>&1", q, body);
+                free(q);
+            } else {
+                rc = asprintf(&cmd, "( %s ) 2>&1", body);
+            }
+            if (rc < 0) cmd = NULL;
             free(body);
         } else {
             char *url = render(t->templ, t->params, params, ESC_URL);
@@ -237,7 +271,7 @@ static hola_tool_result_t *run_binding(const hl_tooldef *t, void *params) {
             free(q);
             free(url);
         }
-        if (verbose()) fprintf(stderr, "    $ %s\n", cmd);
+        if (verbose()) fprintf(hl_rt_log(), "    $ %s\n", cmd);
         fflush(stdout);
         FILE *p = cmd ? popen(cmd, "r") : NULL;
         free(cmd);
@@ -259,7 +293,9 @@ static hola_tool_result_t *run_binding(const hl_tooldef *t, void *params) {
             return hola_tool_result_new_error("Error: the path must be relative and stay inside the working directory", 0);
         }
         if (b[0] == 'r') {
-            FILE *f = fopen(path, "rb");
+            char *full = rooted(path);
+            FILE *f = fopen(full, "rb");
+            free(full);
             free(path);
             if (!f) return hola_tool_result_new_error("Error: cannot read the file", 0);
             size_t n;
@@ -268,7 +304,9 @@ static hola_tool_result_t *run_binding(const hl_tooldef *t, void *params) {
             return text_result(clip(data, n), 1);
         }
         char *content = render(t->templ2, t->params, params, ESC_RAW);
-        FILE *f = fopen(path, "wb");
+        char *full = rooted(path);
+        FILE *f = fopen(full, "wb");
+        free(full);
         int ok = f && fputs(content, f) >= 0;
         if (f && fclose(f) != 0) ok = 0;
         char *msg = NULL;
@@ -445,7 +483,8 @@ static void apply_embedded_profile(const hl_agentdef *def, hola_agent_config_t *
 static hola_agent_config_t *make_config(const hl_agentdef *def) {
     hola_agent_config_t *cfg = hola_agent_config_default();
     char cwd[4096];
-    if (!getcwd(cwd, sizeof(cwd))) strcpy(cwd, ".");
+    if (hl_rt_root()) snprintf(cwd, sizeof(cwd), "%s", hl_rt_root());
+    else if (!getcwd(cwd, sizeof(cwd))) strcpy(cwd, ".");
     const char *live = getenv("HOLA_PROFILE");
     hola_profile_t prof = {0};
     int from_env = 0;
@@ -488,6 +527,7 @@ static hola_agent_config_t *make_config(const hl_agentdef *def) {
     /* the program gets the result, not a live stream; HOLACC_STREAM=1 turns it on */
     cfg->streaming = getenv("HOLACC_STREAM") && strcmp(getenv("HOLACC_STREAM"), "1") == 0;
     set_str(&cfg->session_source, "holacc");
+    if (hl_rt_root()) set_str(&cfg->project_root, hl_rt_root());
     return cfg;
 }
 
@@ -560,7 +600,7 @@ static char *user_message(const hl_agentdef *def, void *input) {
 static void on_tool_start(const char *name, const char *args, void *ud) {
     if (!verbose()) return;
     const hl_agentdef *def = ud;
-    fprintf(stderr, "  [%s] %s(%.200s)\n", def->name, name, S(args));
+    fprintf(hl_rt_log(), "  [%s] %s(%.200s)\n", def->name, name, S(args));
 }
 
 /* ---- run ----------------------------------------------------------- */
@@ -584,10 +624,11 @@ void *hl_agent_run(const hl_agentdef *def, void *input) {
     pthread_mutex_lock(&g_lock);
     ctx.outer = g_top;
     g_top = &ctx;
+    if (!ctx.outer) g_running = agent;
     pthread_mutex_unlock(&g_lock);
 
     if (verbose())
-        fprintf(stderr, "[%s] running (provider %s, model %s, %s, %s)\n", def->name, S(cfg->provider_name),
+        fprintf(hl_rt_log(), "[%s] running (provider %s, model %s, %s, %s)\n", def->name, S(cfg->provider_name),
                 S(cfg->model), S(cfg->base_url), cfg->api_key ? "with API key" : "no API key");
     hola_agent_callbacks_t cb = {.on_tool_start = on_tool_start};
     char *text = NULL;
@@ -602,6 +643,7 @@ void *hl_agent_run(const hl_agentdef *def, void *input) {
 
     pthread_mutex_lock(&g_lock);
     g_top = ctx.outer;
+    if (!ctx.outer) g_running = NULL;
     pthread_mutex_unlock(&g_lock);
 
     if (rc == -1) {

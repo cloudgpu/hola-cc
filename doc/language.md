@@ -524,6 +524,26 @@ Running an agent has no error value; a failure ends the program.
 
 ---
 
+### 8.5 Libraries
+
+`holacc build file.hl --shared -o libname.so` builds a shared library instead of a
+program. A library needs no `func main`. Each top-level function `f` is exported as
+the C symbol `hl_fn_f`; `int` is `int64_t`, `float` is `double`, `bool` is a byte and
+`string` is `const char *`. Nothing else is exported.
+
+The host calls these from one thread, the same one for every call:
+
+| Function | Meaning |
+|----------|---------|
+| `void hl_lib_init(void)` | Call once before anything else. |
+| `int hl_lib_try(void (*fn)(void *), void *data)` | Runs `fn(data)`. Returns 0, or -1 when the program panicked, called `exit` or an agent failed (8.3, 8.4); the program does not end the host. |
+| `const char *hl_lib_last_error(void)` | The message of the last failure. |
+| `void hl_lib_set_root(const char *path)` | The directory agents and `read`, `write` and `sh` tools work in (default: the host's working directory). |
+| `void hl_lib_set_log_fd(int fd)` | Writes each agent run and tool call to `fd` (as `HOLACC_VERBOSE` does on standard error); -1 stops. |
+| `void hl_lib_cancel(void)` | Interrupts the agent run in progress; may be called from any thread. |
+
+Strings returned by the library belong to its garbage collector: copy them, do not free them.
+
 ## 9. Programs without `main`
 
 A program that has agents and no `func main` uses its command line to run one of

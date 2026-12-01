@@ -117,6 +117,10 @@ say "using the Hola ADK at $adk ($(cat "$adk/VERSION" 2>/dev/null || echo unknow
 
 # ---- 3. build ----------------------------------------------------------
 
+if [ ! -f "$here/third_party/bdwgc/alloc.c" ]; then
+    git -C "$here" submodule update --init third_party/bdwgc || die "could not fetch third_party/bdwgc; run git submodule update --init"
+fi
+
 make clean >/dev/null
 make all
 
