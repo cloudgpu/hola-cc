@@ -66,7 +66,7 @@ To compile programs with `holacc`:
 On Debian and Ubuntu:
 
 ```
-apt install clang libcurl4-openssl-dev libsqlite3-dev
+sudo apt install build-essential flex bison git curl clang libcurl4-openssl-dev libsqlite3-dev
 ```
 
 On Arch Linux:
@@ -77,7 +77,29 @@ pacman -S clang curl sqlite
 
 `holacc doctor` reports which of these are missing.
 
-## Building
+## Quick setup with bootstrap
+
+From the hola-cc checkout, run:
+
+```sh
+./bootstrap.sh
+make install
+holacc doctor
+```
+
+Bootstrap installs dependencies, finds or obtains the ADK, initializes the GC
+submodule, builds the compiler and runtime, and installs them. Its default prefix
+is `~/.local`; it may ask for sudo to install dependencies. `make install` is
+optional after a successful bootstrap and uses the same default prefix. Ensure
+`~/.local/bin` is in your PATH. Set `PREFIX` on both commands to change the installation location, or
+`RUN_TESTS=1` to run tests before installation. If you set `SKIP_DEPS=1`,
+install the requirements above yourself first.
+
+If bootstrap fails, resolve the reported error and rerun it. Running plain
+`make` afterward is not a substitute: if no complete ADK is available, it
+builds only the compiler and core runtime, not support for agents.
+
+## Building manually
 
 The Boehm GC is a git submodule (`third_party/bdwgc`, tag `v8.2.12`). Clone with
 `git clone --recurse-submodules`, or run `git submodule update --init` in an
@@ -87,9 +109,10 @@ existing clone.
 make HOLA_ADK_DIR=/path/to/hola-adk
 ```
 
-This builds `build/holacc` and the runtime libraries. Without `HOLA_ADK_DIR`,
-`make` builds the compiler and the core runtime only; such a build compiles
-programs that do not declare agents.
+This builds `build/holacc` and the runtime libraries. Make also searches for a
+complete ADK in `.hola-adk` and standard installation locations. If none is
+found and `HOLA_ADK_DIR` is not set, it builds the compiler and core runtime
+only; such a build compiles programs that do not declare agents.
 
 To run the tests:
 
@@ -189,6 +212,26 @@ headers and two static libraries:
 
 - `libhola.a`: the agent loop, model providers, profiles and tool registry;
 - `libhola_tools.a`: Hola's file, search, edit, shell and git tools.
+
+The ADK is published as a separate asset with [Hola releases](https://github.com/cloudgpu/hola-releases/releases):
+`hola-adk-VERSION-linux-x86_64.tar.gz`, with a matching `.sha256` file. The
+published archive is for Linux x86-64. For example, download and verify v1.37.0:
+
+```sh
+base=https://github.com/cloudgpu/hola-releases/releases/download/v1.37.0
+curl -fLO "$base/hola-adk-1.37.0-linux-x86_64.tar.gz"
+curl -fLO "$base/hola-adk-1.37.0-linux-x86_64.tar.gz.sha256"
+sha256sum -c hola-adk-1.37.0-linux-x86_64.tar.gz.sha256
+tar xzf hola-adk-1.37.0-linux-x86_64.tar.gz
+make HOLA_ADK_DIR="$PWD/hola-adk-1.37.0-linux-x86_64"
+```
+
+Alternatively, run `./bootstrap.sh` from this checkout. It searches for a
+complete local ADK, builds one if the enclosing Hola source tree is available,
+or downloads and verifies a published ADK into `.hola-adk`. It then builds
+and installs hola-cc (default prefix `~/.local`); it may install dependencies
+and use `sudo`. Set `HOLA_ADK_DIR` to use an existing ADK, or
+`HOLA_ADK_VERSION` to select a version when a download is needed.
 
 The ADK is produced from the Hola source tree by `scripts/build-adk.sh`. hola-cc
 does not use any other part of Hola.

@@ -5,7 +5,7 @@
 # usage: ./bootstrap.sh
 #
 # Environment:
-#   PREFIX        install prefix (default /usr/local; sudo is used only if it is not writable)
+#   PREFIX        install prefix (default ~/.local; sudo is used only if it is not writable)
 #   HOLA_ADK_DIR  a Hola ADK to use instead of searching for one
 #   HOLA_ADK_VERSION  download this ADK version (default: the newest published)
 #   HOLA_ADK_URL      download the ADK archive from this URL instead (with URL.sha256 beside it)
@@ -26,7 +26,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here"
-PREFIX="${PREFIX:-/usr/local}"
+PREFIX="${PREFIX:-$HOME/.local}"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'bootstrap: %s\n' "$*" >&2; exit 1; }
@@ -38,7 +38,7 @@ if [ "${SKIP_DEPS:-0}" != 1 ]; then
         sudo pacman -S --needed --noconfirm base-devel flex bison clang curl sqlite
     elif command -v apt-get >/dev/null; then
         sudo apt-get update
-        sudo apt-get install -y build-essential flex bison clang libcurl4-openssl-dev libsqlite3-dev
+        sudo apt-get install -y build-essential flex bison git curl clang libcurl4-openssl-dev libsqlite3-dev
     elif command -v dnf >/dev/null; then
         sudo dnf install -y gcc make flex bison clang libcurl-devel sqlite-devel
     else

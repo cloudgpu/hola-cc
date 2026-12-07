@@ -1,10 +1,11 @@
 CC       ?= cc
 CLANG    ?= clang
 CFLAGS   ?= -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
-HOLA_ADK_DIR ?=
+PREFIX   ?= $(HOME)/.local
+ADK_CANDIDATES := .hola-adk $(PREFIX)/lib/hola-adk /usr/local/lib/hola-adk /opt/hola/hola_core $(HOME)/.local/hola/hola_core
+HOLA_ADK_DIR ?= $(firstword $(foreach d,$(ADK_CANDIDATES),$(if $(wildcard $(d)/lib/libhola.a),$(if $(wildcard $(d)/lib/libhola_tools.a),$(if $(wildcard $(d)/include/hola/builtin_tools.h),$(d))))))
 BUILD    := build
 VERSION  := $(shell cat VERSION)
-PREFIX   ?= $(HOME)/.local
 DIST_NAME := hola-agent-toolchain-$(VERSION)-linux-x86_64
 DIST_DIR  := dist/$(DIST_NAME)
 RT_DIR   := $(abspath $(BUILD))
@@ -134,7 +135,7 @@ install: all
 	mkdir -p $(PREFIX)/bin $(PREFIX)/lib/holacc $(PREFIX)/lib/hola-adk $(PREFIX)/share/hola-agent-toolchain
 	install -m 755 $(BUILD)/holacc $(PREFIX)/bin/holacc
 	install -m 644 $(BUILD)/libholart.a $(BUILD)/libholart_agent.a $(BUILD)/libcjson.a $(BUILD)/libgc.a $(PREFIX)/lib/holacc/
-	cp -R $(HOLA_ADK_DIR)/. $(PREFIX)/lib/hola-adk/
+	@if [ "$$(cd "$(HOLA_ADK_DIR)" && pwd -P)" != "$$(cd "$(PREFIX)/lib/hola-adk" && pwd -P)" ]; then cp -R "$(HOLA_ADK_DIR)/." "$(PREFIX)/lib/hola-adk/"; fi
 	cp -R README.md LICENSE examples $(PREFIX)/share/hola-agent-toolchain/
 
 uninstall:
