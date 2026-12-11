@@ -1,0 +1,15 @@
+{
+  "default": "hola-code-fast",
+  "roles": {
+    "architect": "codex:gpt-6-sol",
+    "planner": "codex:gpt-6-sol",
+    "coder": "hola-code-fast",
+    "qa": "qwencloud-qwen-3.8-max",
+    "reviewer": "nv-nemotron-ultra",
+    "designer": "codex:gpt-6-sol",
+    "critic": "qwencloud-qwen-3.8-max",
+    "explorer": "qwencloud-qwen-3.7-flash",
+    "explainer": "qwencloud-qwen-3.7-flash",
+    "suggester": "qwencloud-qwen-3.7-flash"
+  }
+}

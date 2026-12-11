@@ -42,6 +42,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 #include <unistd.h>
 
 #define S(x) ((x) ? (x) : "")
@@ -485,14 +486,20 @@ static hola_agent_config_t *make_config(const hl_agentdef *def) {
     char cwd[4096];
     if (hl_rt_root()) snprintf(cwd, sizeof(cwd), "%s", hl_rt_root());
     else if (!getcwd(cwd, sizeof(cwd))) strcpy(cwd, ".");
-    const char *live = getenv("HOLA_PROFILE");
+    char role_var[160] = "HOLA_PROFILE_";
+    size_t rv = strlen(role_var);
+    for (const char *c = def->name; c && *c && rv < sizeof(role_var) - 1; c++)
+        role_var[rv++] = isalnum((unsigned char)*c) ? (char)toupper((unsigned char)*c) : '_';
+    role_var[rv] = '\0';
+    const char *live = getenv(role_var);
+    if (!live || !*live) live = getenv("HOLA_PROFILE");
     hola_profile_t prof = {0};
     int from_env = 0;
     if (live && *live) {
         /* HOLA_PROFILE swaps in a profile from this machine instead */
         if (hola_profile_load(live, cwd, &prof) != 0) {
             char msg[512];
-            snprintf(msg, sizeof(msg), "profile '%s' (HOLA_PROFILE) not found in ~/.hola/profiles.json", live);
+            snprintf(msg, sizeof(msg), "profile '%s' (HOLA_PROFILE or %s) not found in ~/.hola/profiles.json", live, role_var);
             fail(def, msg);
         }
         hola_profile_apply_to_config(&prof, cfg);

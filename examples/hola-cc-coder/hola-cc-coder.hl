@@ -1,0 +1,585 @@
+import "agents.hl"
+
+func q(s string) string {
+    return "'" + replace(s, "'", "'\\''") + "'"
+}
+
+func tail_of(s string, n int) string {
+    if len(s) <= n {
+        return s
+    }
+    return substr(s, len(s) - n, len(s))
+}
+
+func state() string {
+    return sh("(git status --porcelain; git diff) 2>/dev/null | md5sum")
+}
+
+func verify_cmd() string {
+    c := trim(sh("sed -n 's/.*\"verify_command\"[^\"]*\"\\(.*\\)\".*/\\1/p' .hola/config/agent.json 2>/dev/null"))
+    if c != "" {
+        return c
+    }
+    if contains(sh("grep -s -E '^test:' Makefile"), "test:") {
+        return "make test"
+    }
+    return ""
+}
+
+func store_dir() string {
+    return ".hola/cc-coder"
+}
+
+func save(path string, history string) {
+    sh("mkdir -p " + store_dir())
+    _ = write_file(path, history)
+}
+
+func ask_line() string {
+    print("❯ ")
+    l := sh("IFS= read -r l && printf '%s' \"$l\"")
+    if exit_code() != 0 {
+        return "/exit"
+    }
+    return l
+}
+
+func jget(args string, key string) string {
+    return trim(sh("printf '%s' " + q(args) + " | sed -n 's/.*\"" + key + "\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p' | head -1"))
+}
+
+func detail(args string) string {
+    keys := []string{"command", "path", "pattern", "query", "file", "question", "goal", "request", "focus"}
+    for _, k := range keys {
+        v := jget(args, k)
+        if v != "" {
+            return v
+        }
+    }
+    return ""
+}
+
+func label(name string) string {
+    if name == "run_command" || name == "job_status" || name == "job_stop" {
+        return "run"
+    }
+    if name == "read_file" || name == "list_dir" {
+        return "read"
+    }
+    if name == "write_file" || name == "edit_file" || name == "search_replace" || name == "apply_patch" {
+        return "edit"
+    }
+    if name == "grep" || name == "search_code" {
+        return "search"
+    }
+    if has_prefix(name, "git_") {
+        return "git"
+    }
+    return name
+}
+
+func took(ms int) string {
+    return str(ms / 1000) + "." + str((ms % 1000) / 100) + "s"
+}
+
+func acl_file() string {
+    for _, f := range []string{".hola/acl.json", "acl.json", getenv("HOME") + "/.hola/acl.json"} {
+        if file_exists(f) {
+            return f
+        }
+    }
+    return ""
+}
+
+func acl_env(profile string) string {
+    f := acl_file()
+    if f == "" {
+        return ""
+    }
+    text := read_file(f)
+    env := ""
+    if profile == "" {
+        d := jget(text, "default")
+        if d != "" {
+            env += "HOLA_PROFILE=" + q(d) + " "
+        }
+        for _, role := range []string{"architect", "coder", "qa", "explorer", "reviewer", "planner", "explainer", "suggester", "designer", "critic"} {
+            v := jget(text, role)
+            if v != "" {
+                env += "HOLA_PROFILE_" + upper(role) + "=" + q(v) + " "
+            }
+        }
+    }
+    return env
+}
+
+func render() {
+    esc := sh("printf '\\033'")
+    blue := esc + "[34m"
+    green := esc + "[32m"
+    dim := esc + "[2m"
+    off := esc + "[0m"
+    open := false
+    cpad := ""
+    t0 := now_ms()
+    for {
+        line := sh("IFS= read -r l && printf '%s' \"$l\"")
+        if exit_code() != 0 {
+            break
+        }
+        if open && !has_prefix(line, "    $ ") {
+            println(cpad + blue + "└─ " + green + "✓ " + took(now_ms() - t0) + off)
+            open = false
+        }
+        if line == "[[answer]]" {
+            continue
+        }
+        if has_prefix(line, "  [") {
+            i := index_of(line, "] ")
+            who := substr(line, 3, i)
+            pad := ""
+            if who == "Explorer" || who == "Reviewer" {
+                pad = blue + "│ " + off
+            }
+            rest := substr(line, i + 2, len(line))
+            j := index_of(rest, "(")
+            name := substr(rest, 0, j)
+            args := substr(rest, j + 1, len(rest) - 1)
+            d := substr(detail(args), 0, 110)
+            println(pad + blue + "┌─ " + off + green + who + off + " " + label(name) + dim + " · " + d + off)
+            open = true
+            cpad = pad
+            t0 = now_ms()
+        } else if has_prefix(line, "    $ ") {
+            println(blue + "│ " + off + dim + substr(line, 4, 120) + off)
+        } else if has_prefix(line, "[") && contains(line, " running (") {
+            i := index_of(line, "]")
+            m := index_of(line, "model ")
+            model := ""
+            if m >= 0 {
+                model = substr(line, m + 6, len(line))
+                k := index_of(model, ",")
+                if k >= 0 {
+                    model = substr(model, 0, k)
+                }
+            }
+            println(green + "● " + off + substr(line, 1, i) + dim + " · " + model + off)
+        } else if line != "" {
+            println(dim + line + off)
+        }
+    }
+    if open {
+        println(cpad + blue + "└─ " + green + "✓ " + took(now_ms() - t0) + off)
+    }
+}
+
+func show(text string) {
+    if getenv("HCC_CHILD") != "" {
+        sh("echo '[[answer]]' >&2")
+        sleep_ms(120)
+    }
+    println(text)
+}
+
+func pm(msg string) {
+    if getenv("HCC_CHILD") != "" {
+        sh("echo '[[answer]]' >&2")
+        sleep_ms(120)
+    }
+    e := sh("printf '\\033'")
+    println(e + "[35m◆ PM" + e + "[0m " + msg)
+}
+
+func ui_tag(ui bool) string {
+    if ui {
+        return " [ui]"
+    }
+    return ""
+}
+
+func brief_text(b Designer.Output) string {
+    t := "Design direction: " + b.direction + "\nPalette:" + list(b.palette) + "\nType: " + b.type_scale + "\nLayout:\n" + b.layout + "\nComponents:" + list(b.components) + "\nStates: " + b.states + "\nAccessibility:" + list(b.a11y) + "\nCopy: " + b.copy + "\n"
+    return t
+}
+
+func spec_text(spec Architect.Output) string {
+    t := "Goal: " + spec.goal + "\nAcceptance criteria:\n"
+    for _, c := range spec.acceptance {
+        t += "- " + c + "\n"
+    }
+    t += "Constraints:\n"
+    for _, c := range spec.constraints {
+        t += "- " + c + "\n"
+    }
+    t += "Steps:\n"
+    for i, st := range spec.steps {
+        t += str(i + 1) + ". " + st.title + ": " + st.work + " (done when: " + st.done_when + ")" + ui_tag(st.ui) + "\n"
+    }
+    t += "Risks: " + spec.risks + "\n"
+    return t
+}
+
+func list(items []string) string {
+    out := ""
+    for _, x := range items {
+        out += "\n  - " + x
+    }
+    return out
+}
+
+func build(history string, request string) string {
+    pm("asking the architect for a spec")
+    brief := request
+    if history != "" {
+        brief = "Earlier in this session:\n" + tail_of(history, 4000) + "\n\nRequest:\n" + request
+    }
+    spec := Architect{request: brief}.run()
+    if spec.kind == "answer" {
+        show(spec.answer)
+        return "\nuser: " + request + "\nassistant: " + tail_of(spec.answer, 3000)
+    }
+    text := spec_text(spec)
+    sh("mkdir -p " + store_dir())
+    show(text)
+    _ = write_file(store_dir() + "/spec-" + str(now_ms()) + ".md", text)
+    n := len(spec.steps)
+    log := ""
+    failed := 0
+    for i, st := range spec.steps {
+        pm("step " + str(i + 1) + " of " + str(n) + ": " + st.title)
+        scope := "step " + str(i + 1) + ": " + st.title + ". Done when: " + st.done_when
+        prompt := "Spec:\n" + text + "\nProgress so far:\n" + tail_of(log, 4000) + "\nDo only step " + str(i + 1) + ": " + st.title + ". " + st.work + "\nDone when: " + st.done_when
+        design := ""
+        if st.ui {
+            pm("step " + str(i + 1) + " is UI: designer first")
+            design = brief_text(Designer{request: request, step: st.title + ". " + st.work + " Done when: " + st.done_when}.run())
+            show(design)
+            prompt += "\nBuild it to this design brief:\n" + design
+        }
+        ok := false
+        for attempt := 0; attempt < 3 && !ok; attempt++ {
+            before := state()
+            answer := turn("", prompt)
+            _ = verify("", before)
+            q := QA{spec: text, scope: scope}.run()
+            if q.passed && st.ui {
+                c := Critic{brief: design, scope: scope}.run()
+                if !c.passed {
+                    q.passed = false
+                    q.unmet = c.unmet
+                    pm("design critic rejected step " + str(i + 1))
+                }
+            }
+            if q.passed {
+                ok = true
+                pm("step " + str(i + 1) + " accepted: " + q.notes)
+                log += "step " + str(i + 1) + " done: " + tail_of(answer, 600) + "\n"
+            } else {
+                pm("step " + str(i + 1) + " rejected, attempt " + str(attempt + 1) + ":" + list(q.unmet))
+                prompt = "Spec:\n" + text + "\nStep " + str(i + 1) + " was rejected. Fix only these gaps and keep the rest:" + list(q.unmet) + "\n" + design
+            }
+        }
+        if !ok {
+            failed++
+            log += "step " + str(i + 1) + " not accepted\n"
+        }
+    }
+    pm("final acceptance check")
+    fin := QA{spec: text, scope: "the whole spec: every acceptance criterion"}.run()
+    if !fin.passed {
+        pm("unmet:" + list(fin.unmet))
+        _ = turn("", "Spec:\n" + text + "\nThe final check found gaps. Close them with the smallest change:" + list(fin.unmet))
+        fin = QA{spec: text, scope: "the whole spec: every acceptance criterion"}.run()
+    }
+    result := "accepted"
+    if !fin.passed || failed > 0 {
+        result = "not fully accepted: " + str(failed) + " step(s) failed" + list(fin.unmet)
+    }
+    pm(result)
+    return "\nrequest: " + request + "\nbuilt to spec, result: " + result
+}
+
+func turn(history string, request string) string {
+    return Coder{request: request, history: history}.run()
+}
+
+func verify(history string, before string) string {
+    if state() == before {
+        return history
+    }
+    cmd := verify_cmd()
+    if cmd == "" {
+        return history
+    }
+    for i := 0; i < 3; i++ {
+        out := sh("timeout 900 sh -c " + q(cmd) + " 2>&1; echo \"exit=$?\"")
+        if has_suffix(out, "exit=0\n") {
+            println("verify: passed (" + cmd + ")")
+            return history
+        }
+        println("verify: failed (" + cmd + ")")
+        if i == 2 {
+            return history
+        }
+        fix := turn(history, "The verify command `" + cmd + "` failed. Fix the cause and keep the change small. Output:\n" + tail_of(out, 6000))
+        show(fix)
+        history += "\nverify failed, assistant fixed: " + tail_of(fix, 1500)
+    }
+    return history
+}
+
+func exchange(history string, request string) string {
+    before := state()
+    answer := turn(history, request)
+    show(answer)
+    history += "\nuser: " + request + "\nassistant: " + tail_of(answer, 3000)
+    history = verify(history, before)
+    return tail_of(history, 24000)
+}
+
+func run_plan(request string, execute bool) {
+    p := Planner{request: request}.run()
+    for i, s := range p.steps {
+        println(str(i + 1) + ". " + s)
+    }
+    println("risks: " + p.risks)
+    if !execute {
+        return
+    }
+    history := ""
+    for i, s := range p.steps {
+        println("--- step " + str(i + 1) + " of " + str(len(p.steps)))
+        history = exchange(history, "Do only this step of the plan for \"" + request + "\": " + s)
+    }
+}
+
+func help() {
+    println("/help            this list")
+    println("/exit, /quit     leave")
+    println("/new             start a fresh session")
+    println("/plan <task>     plan without changing anything")
+    println("/build <task>    same as typing the task: architect spec, PM builds and checks it")
+    println("/direct <task>   skip the architect, let the coder act at once")
+    println("/step <task>     plan, then do each step and verify")
+    println("/explain <what>  explain code")
+    println("/suggest <goal>  suggest one shell command")
+    println("/review          review the uncommitted diff")
+    println("/diff            git diff --stat")
+    println("/status          git status")
+    println("/verify          run the project's verify command")
+    println("/history         show the session so far")
+}
+
+func command(history string, line string) string {
+    parts := split(line, " ")
+    name := parts[0]
+    rest := trim(substr(line, len(name), len(line)))
+    if name == "/help" {
+        help()
+    } else if name == "/new" {
+        println("new session")
+        return ""
+    } else if name == "/plan" {
+        run_plan(rest, false)
+    } else if name == "/build" {
+        return tail_of(history + build(history, rest), 24000)
+    } else if name == "/direct" {
+        return exchange(history, rest)
+    } else if name == "/step" {
+        run_plan(rest, true)
+    } else if name == "/explain" {
+        show(Explainer{subject: rest}.run())
+    } else if name == "/suggest" {
+        s := Suggester{goal: rest}.run()
+        println(s.command)
+        println(s.why)
+    } else if name == "/review" {
+        show(Reviewer{focus: rest}.run())
+    } else if name == "/diff" {
+        println(sh("git diff --stat 2>&1"))
+    } else if name == "/status" {
+        println(sh("git status --short 2>&1"))
+    } else if name == "/verify" {
+        cmd := verify_cmd()
+        if cmd == "" {
+            println("no verify command found")
+        } else {
+            println(sh("timeout 900 sh -c " + q(cmd) + " 2>&1 | tail -c 4000"))
+        }
+    } else if name == "/history" {
+        println(history)
+    } else {
+        println("unknown command " + name + ", try /help")
+    }
+    return history
+}
+
+func role_profile(role string) string {
+    v := getenv("HOLA_PROFILE_" + upper(role))
+    if v == "" {
+        v = getenv("HOLA_PROFILE")
+    }
+    if v == "" {
+        v = "default"
+    }
+    return v
+}
+
+func banner(path string, resumed bool) {
+    e := sh("printf '\\033'")
+    b := e + "[34m"
+    d := e + "[2m"
+    o := e + "[0m"
+    cwd := trim(sh("pwd"))
+    if len(cwd) > 34 {
+        cwd = "…" + substr(cwd, len(cwd) - 33, len(cwd))
+    }
+    sid := substr(path, len(path) - 12, len(path) - 4)
+    state := "new"
+    if resumed {
+        state = "continued"
+    }
+    println("")
+    println("  " + b + "╻ ╻┏━┓╻  ┏━┓" + o + "   cc-coder 0.1.0")
+    println("  " + b + "┣━┫┃ ┃┃  ┣━┫" + o + "   model   " + role_profile("coder") + d + " (coder)" + o)
+    println("  " + b + "╹ ╹┗━┛┗━╸╹ ╹" + o + "   project " + cwd + d + " · session " + sid + " · " + state + o)
+    println("")
+    println("  tools ready      files  ·  search  ·  edit  ·  shell  ·  git  ·  plan  ·  snapshots")
+    println("                   architect + PM  ·  QA  ·  explorer  ·  reviewer")
+    println("  roles            architect " + role_profile("architect") + "  ·  qa " + role_profile("qa") + "  ·  reviewer " + role_profile("reviewer"))
+    println("")
+    println("  " + d + "/help commands  ·  /new fresh session  ·  /exit quit" + o)
+    println("")
+}
+
+func repl(path string, history string) {
+    banner(path, history != "")
+    for {
+        line := trim(ask_line())
+        if line == "" {
+            continue
+        }
+        if line == "/exit" || line == "/quit" {
+            return
+        }
+        if has_prefix(line, "/") {
+            history = command(history, line)
+        } else {
+            history = tail_of(history + build(history, line), 24000)
+        }
+        save(path, history)
+    }
+}
+
+func usage() {
+    println("usage: hola-cc-coder [options] [task]")
+    println("  -i, --interactive      REPL (default when there is no task)")
+    println("  -p, --profile NAME     model profile from ~/.hola/profiles.json")
+    println("  -f, --file FILE        take the task from FILE")
+    println("  -c, --continue         continue the latest session")
+    println("  -N, --new              start a fresh session")
+    println("  --plan                 plan the task, change nothing")
+    println("  --direct               skip the architect and PM, let the coder act at once")
+    println("  --step                 plan, then do each step")
+    println("  --explain              explain the task's subject")
+    println("  --suggest              suggest a shell command")
+    println("  -s, --list-sessions    list saved sessions")
+    println("  -v, --version          print the version")
+    println("  -h, --help             this text")
+    println("models per role: .hola/acl.json, ./acl.json or ~/.hola/acl.json (default and roles); -p overrides it")
+}
+
+func main() {
+    if getenv("HCC_RENDER") != "" {
+        render()
+        return
+    }
+    if getenv("HCC_CHILD") == "" {
+        line := ""
+        profile := ""
+        rest := args()
+        for i := 0; i < len(rest); i++ {
+            if (rest[i] == "-p" || rest[i] == "--profile") && i + 1 < len(rest) {
+                i++
+                profile = rest[i]
+            } else {
+                line += " " + q(rest[i])
+            }
+        }
+        env := acl_env(profile)
+        if profile != "" {
+            env += "HOLA_PROFILE=" + q(profile) + " "
+        }
+        if getenv("HCC_RAW") != "" {
+            if env != "" {
+                sh("self=$(readlink /proc/$PPID/exe); " + env + "HCC_CHILD=1 \"$self\"" + line + " >&2")
+                return
+            }
+        } else {
+            sh("self=$(readlink /proc/$PPID/exe); { " + env + "HCC_CHILD=1 HOLACC_VERBOSE=1 \"$self\"" + line + " 2>&1 1>&3 | HCC_RENDER=1 \"$self\" >&2; } 3>&2")
+            return
+        }
+    }
+    a := args()
+    mode := ""
+    cont := false
+    task := ""
+    interactive := false
+    for i := 0; i < len(a); i++ {
+        x := a[i]
+        if x == "-h" || x == "--help" {
+            usage()
+            return
+        } else if x == "-v" || x == "--version" {
+            println("hola-cc-coder 0.1.0")
+            return
+        } else if x == "-s" || x == "--list-sessions" {
+            println(sh("ls -t " + store_dir() + "/*.txt 2>/dev/null"))
+            return
+        } else if x == "-c" || x == "--continue" {
+            cont = true
+        } else if x == "-N" || x == "--new" {
+            cont = false
+        } else if x == "-i" || x == "--interactive" {
+            interactive = true
+        } else if x == "--plan" || x == "--direct" || x == "--step" || x == "--explain" || x == "--suggest" {
+            mode = x
+        } else if (x == "-f" || x == "--file") && i + 1 < len(a) {
+            i++
+            task = read_file(a[i])
+        } else {
+            task += " " + x
+        }
+    }
+    task = trim(task)
+    path := store_dir() + "/" + str(now_ms()) + ".txt"
+    history := ""
+    if cont {
+        last := trim(sh("ls -t " + store_dir() + "/*.txt 2>/dev/null | head -1"))
+        if last != "" {
+            path = last
+            history = read_file(last)
+        }
+    }
+    if task == "" || interactive {
+        repl(path, history)
+        return
+    }
+    if mode == "--plan" {
+        run_plan(task, false)
+    } else if mode == "--step" {
+        run_plan(task, true)
+    } else if mode == "--explain" {
+        show(Explainer{subject: task}.run())
+    } else if mode == "--suggest" {
+        s := Suggester{goal: task}.run()
+        println(s.command)
+        println(s.why)
+    } else if mode == "--direct" {
+        history = exchange(history, task)
+        save(path, history)
+    } else {
+        history = tail_of(history + build(history, task), 24000)
+        save(path, history)
+    }
+}

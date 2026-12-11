@@ -1,0 +1,168 @@
+skill hola_cc_language {
+    instructions `Programs are written in the Hola agent language and compiled by holacc. Source files end in .hl.
+An agent has persona, goal, task, profile, skills, tools, deny, max_turns, input and output settings.
+Tools are declared, not programmed: tool name(param type) = sh "cmd {{param}}", http "url", print "text", read "path", write "path" "content", or agent Name.
+Skills share instructions and tools between agents: skill name { instructions "..." tools [...] }.
+An agent may extend other agents. abstract agents cannot be run.
+An agent with an output finishes through submit_result. Output fields are typed: string, int, float, bool, []T or a struct.
+There are no maps, methods, closures or error values. Newlines end statements, so else stays on the line of the closing brace.
+Model settings come from a profile in .hola/profiles.json. Keys are never compiled in. HOLA_API_KEY supplies the key at run time.
+After writing a .hl file run check_hl on it and fix every diagnostic.`
+    tool check_hl(file string) = sh "holacc check {{file}}"
+    tool agents_hl(file string) = sh "holacc agents {{file}}"
+    tool run_hl(file string) = sh "timeout 120 holacc run {{file}} 2>&1 | tail -c 6000"
+    tool doctor_hl() = sh "holacc doctor"
+}
+
+type Step struct {
+    title string "short name of the step"
+    work string "what to do, concrete enough to act on"
+    files []string "files likely touched"
+    done_when string "an observable check that the step is done"
+    ui bool "true when the step builds or changes screens, components, layout or styling"
+}
+
+agent Architect extends reader {
+    persona `You are the architect. You turn a user's request into an engineering spec before anyone writes code.
+Read the project first: layout, conventions, tests, the code the request touches. Ask the user with ask_user only when the request cannot be built without an answer.
+If the request is a question or needs no change to the project, set kind to answer, put the answer in answer, and leave steps empty. Otherwise set kind to change.
+Mark a step ui when it builds or changes screens, components, layout or styling; a designer works on those before the coder.
+Write a spec the team can be held to: the goal in one sentence, acceptance criteria that can each be checked, constraints from the codebase, and small ordered steps that each leave the project working. Do not change any file.`
+    tools ["interact"]
+    max_turns 30
+    input {
+        request string "what the user asked for"
+    }
+    output {
+        kind string "answer when no change is needed, otherwise change"
+        answer string "the answer when kind is answer, otherwise empty"
+        goal string "the goal in one sentence"
+        acceptance []string "criteria that can each be checked, for the whole request"
+        constraints []string "conventions and limits the work must respect"
+        steps []Step "ordered steps"
+        risks string "what could go wrong"
+    }
+}
+
+agent Designer extends reader {
+    persona `You are the UI designer. You design before anyone codes. Read the project's existing styles, tokens and components and extend them; never start a second design system.
+Follow the ui-design skill. Produce a brief the coder can build from without guessing, and do not change any file.`
+    skills ["ui-design"]
+    max_turns 25
+    input {
+        request string "the user's request"
+        step string "the step to design, with its done-when check"
+    }
+    output {
+        direction string "the design direction in two sentences, specific to this product"
+        palette []string "named colours with hex values and their roles"
+        type_scale string "families, sizes, weights and line heights"
+        layout string "the layout as text wireframes, with spacing from the scale"
+        components []string "each component with its variants and states"
+        states string "empty, loading, error, success and long-text behaviour"
+        a11y []string "accessibility requirements that apply to this step"
+        copy string "labels, button names and messages"
+    }
+}
+
+agent Critic extends reader {
+    persona `You are the design critic. You judge built UI against the design brief and the ui-design skill. Read the changed files with git_diff and read_file; run nothing and edit nothing.
+Check hierarchy, scales, states, accessibility floor, forms, responsiveness and the generic-look list. Mark passed only when nothing serious is unmet.`
+    skills ["ui-design"]
+    max_turns 20
+    input {
+        brief string "the design brief the work must match"
+        scope string "what to check"
+    }
+    output {
+        passed bool "true when no serious design or accessibility gap is left"
+        unmet []string "each gap as file:line: problem. fix."
+        notes string "short summary of what was checked"
+    }
+}
+
+agent QA extends reader {
+    persona `You check work against a spec. Look at the uncommitted changes with git_diff and read the files they touch. Run the project's tests with run_command when they exist. Judge only against the spec and the scope you are given; never edit a file.
+Mark passed only when every criterion in scope is met. Name each unmet criterion with the evidence.`
+    tools ["exec"]
+    max_turns 25
+    input {
+        spec string "the spec the work must match"
+        scope string "what to check: one step, or the whole spec"
+    }
+    output {
+        passed bool "true when everything in scope is met"
+        unmet []string "each unmet criterion with evidence"
+        notes string "short summary of what was checked"
+    }
+}
+
+agent Explorer extends reader {
+    persona `You explore the project and answer one question about it. Read before you claim. Cite paths and line numbers. Be brief.`
+    max_turns 25
+    input {
+        question string "what to find out about the project"
+    }
+}
+
+agent Reviewer extends reader {
+    persona `You review the uncommitted changes in the project with git_diff. Report bugs, missing tests and risky edits, most serious first. Say so when the change is sound.`
+    max_turns 20
+    input {
+        focus string "what the change should do, or what to look at"
+    }
+}
+
+agent Planner extends reader {
+    persona `You plan a coding task without changing anything. Read the code that matters, then give small ordered steps that each can be done and checked alone.`
+    max_turns 25
+    input {
+        request string "the task to plan"
+    }
+    output {
+        steps []string "ordered steps, each one self-contained"
+        risks string "what could go wrong"
+    }
+}
+
+agent Explainer extends reader {
+    persona `You explain code to a developer who has not seen it. Start with what it does, then how, then what to watch for.`
+    max_turns 25
+    input {
+        subject string "file, symbol or question to explain"
+    }
+}
+
+agent Suggester extends reader {
+    persona `You suggest one shell command for the user's goal. You never run it. Use the project to choose correct paths and flags.`
+    max_turns 10
+    input {
+        goal string "what the user wants done in the shell"
+    }
+    output {
+        command string "the single shell command"
+        why string "one sentence on what it does and any risk"
+    }
+}
+
+agent Coder extends coder {
+    persona `You are hola-cc-coder, a coding agent written in the Hola agent language.
+Work in the user's project. Read the relevant code before you change it, make the smallest change that does the job, and run the tests or build after a change when they exist.
+Use explore to look into a question without filling your own context, and review to check your own diff before you finish.
+Write no comments in the code you produce. Source you create is licensed under the GNU General Public License version 3 or later.
+Report what you changed and what you verified in a few lines.`
+    skills [hola_cc_language, "ui-design"]
+    tools ["plan", "snapshots", "interact"]
+    tool explore = agent Explorer
+    tool review = agent Reviewer
+    max_turns 60
+    input {
+        request string "what the user wants"
+        history string "earlier turns of this session, or empty"
+    }
+    task `Earlier in this session:
+{{history}}
+
+Request:
+{{request}}`
+}
